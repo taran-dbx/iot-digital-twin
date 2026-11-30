@@ -58,8 +58,8 @@ values (or use `--var name=value` / `BUNDLE_VAR_<name>`). `make bundle-validate`
 stops with a clear message when the file for `BUNDLE_TARGET` is missing.
 Variables with defaults are not workspace-specific: `app_name` (dev default
 `iot-twin-dev`, fixed to `iot-digital-twin` in `prod`), `uc_schema`,
-`lakebase_branch`, `lakebase_database`, `industries`, `admin_group` and
-`zerobus_secret_key`. `uc_catalog` has **no** default.
+`lakebase_branch`, `lakebase_database`, `industries`, `admin_group`,
+`app_users_group` and `zerobus_secret_key`. `uc_catalog` has **no** default.
 
 ### Required variables (no default)
 
@@ -80,6 +80,7 @@ checked against `databricks.yml` by `tests/test_bundle_config.py`.
 | `zerobus_server_endpoint` | `ZEROBUS_SERVER_ENDPOINT` | `<id>.zerobus.<region>.cloud.databricks.com` |
 | `zerobus_client_id` | `ZEROBUS_CLIENT_ID` | service principal client id |
 | `uc_service_credential` | `UC_SERVICE_CREDENTIAL` | `iot-rtm-sc` |
+| `app_service_principal_id` | prod app ACL: the app's own SP gets `CAN_USE` (prod only; `dev` pins an unused sentinel, so dev overrides need not set it) | `00000000-0000-0000-0000-000000000000` (`service_principal_client_id` from `databricks apps get <app>`) |
 <!-- required-variables:end -->
 
 ### All variables
@@ -98,6 +99,8 @@ checked against `databricks.yml` by `tests/test_bundle_config.py`.
 | `uc_service_credential` | `UC_SERVICE_CREDENTIAL` | |
 | `zerobus_secret_key` | `ZEROBUS_SECRET_KEY` | Default `zerobus-client-secret` (the runtime default). `app.yaml` emits it empty, but the Apps API rejects empty env values in a bundle `config` |
 | `industries`, `admin_group` | `INDUSTRIES`, `ADMIN_GROUP` | Admin access is group based. The optional `ADMIN_EMAILS` (CSV) is **not** in the bundle; see below |
+| `app_users_group` | prod app ACL (`CAN_USE`) | Default `account users` (every workspace user can open the app). Set a narrower group to restrict access |
+| `app_service_principal_id` | prod app ACL (`CAN_USE` for the app's own SP) | Required for `prod`. Needed by `grant_app_can_use` and the pipeline / SSE callers that authenticate as the SP |
 | `usage_tracking_enabled` | `USAGE_TRACKING_ENABLED` | Default `"true"`; set `"false"` to opt out of dbdemos-tracker usage tracking (see README) |
 
 **Per-pipeline Genie spaces** need no extra bundle variable or app resource:
@@ -145,7 +148,10 @@ package (`iot_twin.core.paths`). The env var still overrides it.
 * `dev` (`mode: development`, default): creates its own app with a distinct
   name and a per-user workspace folder. Safe to `destroy`.
 * `prod` (`mode: production`): explicit `root_path`, fixed app name
-  `iot-digital-twin`, `CAN_MANAGE` for the deployer and `admin_group`.
+  `iot-digital-twin`, `CAN_MANAGE` for the deployer and `admin_group`, `CAN_USE`
+  for `app_users_group` and the app's own service principal.
+* Both targets pin `compute_size: LARGE` (the live app's size), so a deploy never
+  resizes the app.
 
 ## Prod must bind, not create
 
@@ -163,6 +169,71 @@ After binding, the next deploy applies the bundle's `resources` and `config` to
 the existing app, replacing its current resources and env. Review
 `databricks bundle plan -t prod` first. `bundle destroy` on a bound `prod` app
 deletes it; do not use it there.
+
+### Bundle permissions replace the app ACL
+
+A deploy **replaces** the app's explicit ACL with exactly the bundle's
+`permissions` list; anything not listed is revoked. An earlier `bundle plan -t prod`
+would have left only the deployer and `admin_group`, locking out every non-admin and
+breaking the app's own service principal. The prod list must therefore keep:
+
+| Principal | Level | Why |
+| --- | --- | --- |
+| deployer (`${workspace.current_user.userName}`) | `CAN_MANAGE` | Owns and redeploys the app |
+| `admin_group` (default `iot-admins`) | `CAN_MANAGE` | App admins (`ADMIN_GROUP`) |
+| `app_users_group` (default `account users`) | `CAN_USE` | Everyone who opens the app |
+| app service principal (`app_service_principal_id`) | `CAN_USE` | `grant_app_can_use`, pipeline and SSE callers that call the app as the SP |
+
+The workspace `admins` group keeps `CAN_MANAGE` through inheritance; it is not
+an explicit grant and the bundle cannot remove it. Grants that are app-specific
+live on the app resource (`targets.prod.resources.apps.iot_twin.permissions`);
+target-level `permissions` apply to every bundle resource. If you add a grant by
+hand in the UI, add it to the bundle too or the next deploy removes it.
+
+**The admin group must exist before deploy.** A permission for a missing group fails
+the deploy. Check with
+`databricks groups list --filter 'displayName eq "iot-admins"' --profile <profile>`
+and create it (`databricks groups create --json '{"displayName":"iot-admins"}'`,
+then add members) if it is missing.
+
+### Bind, plan, deploy, run, verify
+
+```bash
+P=<profile>
+# 0. Record the current state for rollback
+databricks apps get iot-digital-twin -o json --profile $P > /tmp/app-before.json
+databricks apps get-permissions iot-digital-twin -o json --profile $P > /tmp/acl-before.json
+# 1. Overrides: .databricks/bundle/prod/variable-overrides.json must set every
+#    required variable, including app_service_principal_id
+#    (= service_principal_client_id in /tmp/app-before.json)
+databricks bundle validate --strict -t prod --profile $P
+# 2. Bind once (the binding is stored in the shared remote state under root_path)
+databricks bundle deployment bind iot_twin iot-digital-twin -t prod --profile $P
+# 3. Review: expect an in-place update only (no delete / recreate), the four ACL
+#    entries above, and compute_size LARGE
+databricks bundle plan -t prod --profile $P
+# 4. Apply config + ACL, then deploy the source and restart
+databricks bundle deploy -t prod --profile $P
+databricks bundle run iot_twin -t prod --profile $P
+# 5. Verify
+databricks apps get iot-digital-twin -o json --profile $P        # RUNNING / ACTIVE, compute_size LARGE
+databricks apps get-permissions iot-digital-twin -o json --profile $P
+curl -s -H "Authorization: Bearer $(databricks auth token --profile $P | jq -r .access_token)" \
+  "$(databricks apps get iot-digital-twin -o json --profile $P | jq -r .url)/api/health"
+```
+
+**Rollback.** The app and its service principal are never recreated by this flow,
+so rollback is restoring config, not data:
+
+* ACL: re-apply `/tmp/acl-before.json` with
+  `databricks apps set-permissions iot-digital-twin --json @<acl>` (keep only the
+  non-inherited entries in `access_control_list`).
+* Source: redeploy the previous deployment, e.g.
+  `databricks apps deploy iot-digital-twin --source-code-path <previous source_code_path from /tmp/app-before.json>`,
+  or check out the previous commit and repeat steps 4 and 5.
+* To stop managing the app from the bundle without touching it:
+  `databricks bundle deployment unbind iot_twin -t prod`. Never use
+  `bundle destroy` on prod: it deletes the live app.
 
 ## Fresh app prerequisites
 
