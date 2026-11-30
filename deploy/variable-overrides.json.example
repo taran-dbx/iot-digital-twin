@@ -9,5 +9,6 @@
   "msk_bootstrap_servers": "b-1-public.example.abc123.c1.kafka.us-east-1.amazonaws.com:9198,b-2-public.example.abc123.c1.kafka.us-east-1.amazonaws.com:9198,b-3-public.example.abc123.c1.kafka.us-east-1.amazonaws.com:9198",
   "zerobus_server_endpoint": "111111111111111.zerobus.us-east-1.cloud.databricks.com",
   "zerobus_client_id": "00000000-0000-0000-0000-00000000000b",
-  "uc_service_credential": "iot-rtm-sc"
+  "uc_service_credential": "iot-rtm-sc",
+  "app_service_principal_id": "00000000-0000-0000-0000-000000000000"
 }

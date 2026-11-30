@@ -50,8 +50,13 @@ variables:
     description: Comma-separated enabled industries.
     default: pharmaceutical,manufacturing
   admin_group:
-    description: Workspace group whose members are app admins.
+    description: Workspace group whose members are app admins (granted CAN_MANAGE on the prod app; must exist before deploy).
     default: iot-admins
+  app_users_group:
+    description: Group granted CAN_USE on the prod app (who may open it). Default keeps every workspace user; set a narrower group to restrict.
+    default: account users
+  app_service_principal_id:
+    description: "Client id (UUID) of the prod app's own service principal (`databricks apps get <app>` -> service_principal_client_id); granted CAN_USE so pipeline and SSE callers keep working. Workspace-specific, so no default; dev pins a sentinel because the SP entry is prod-only."
   usage_tracking_enabled:
     description: Usage tracking via dbdemos-tracker ("false" to opt out).
     default: "true"
@@ -81,6 +86,11 @@ targets:
     mode: development
     default: true
     # workspace host is taken from --profile / DATABRICKS_CONFIG_PROFILE; never committed.
+    variables:
+      # The CLI requires every no-default variable in every target, but only prod
+      # grants the app's SP (a fresh dev app's SP does not exist before its first
+      # deploy). This value is never referenced by dev resources.
+      app_service_principal_id: unused-in-dev
 
   # WARNING: prod resolves to the LIVE app name (iot-digital-twin). Always run
   # `databricks bundle deployment bind iot_twin iot-digital-twin -t prod` first,
@@ -93,6 +103,18 @@ targets:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
       app_name: iot-digital-twin
+    # Bundle permissions REPLACE the app's explicit ACL on deploy, so every grant
+    # the live app relies on must be listed here (see docs/deployment.md).
+    # App-specific grants live on the app resource; the target-level list below
+    # applies to every resource in the bundle and is appended after them.
+    resources:
+      apps:
+        iot_twin:
+          permissions:
+            - level: CAN_USE
+              group_name: ${var.app_users_group}
+            - level: CAN_USE
+              service_principal_name: ${var.app_service_principal_id}
     permissions:
       - level: CAN_MANAGE
         user_name: ${workspace.current_user.userName}
