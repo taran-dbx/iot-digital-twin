@@ -14,6 +14,9 @@ variables:
   app_name:
     description: "Databricks App name (workspace-global, <= 30 chars, lowercase/digits/hyphens). Dev default is shared: override per developer (e.g. iot-twin-dev-<initials>). Prod pins iot-digital-twin."
     default: iot-twin-dev
+  app_compute_size:
+    description: "App compute size (MEDIUM, LARGE or XLARGE). Default MEDIUM (the smallest size, and the Apps default) keeps dev cheap; prod pins LARGE to match the live app."
+    default: MEDIUM
   uc_catalog:
     description: Unity Catalog catalog holding the twin data.
   uc_schema:
@@ -103,6 +106,8 @@ targets:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
       app_name: iot-digital-twin
+      # The live app runs on LARGE; pin it so a prod deploy never resizes it.
+      app_compute_size: LARGE
     # Bundle permissions REPLACE the app's explicit ACL on deploy, so every grant
     # the live app relies on must be listed here (see docs/deployment.md).
     # App-specific grants live on the app resource; the target-level list below

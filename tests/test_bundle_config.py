@@ -142,5 +142,30 @@ def test_dev_app_does_not_grant_a_service_principal() -> None:
     assert not any("service_principal_name" in p for p in perms)
 
 
-def test_app_pins_compute_size() -> None:
-    assert _app_resource().get("compute_size") == "LARGE"
+def _target_variables(target: str) -> dict[str, Any]:
+    data = yaml.safe_load((ROOT / "databricks.yml").read_text(encoding="utf-8"))
+    return data["targets"][target].get("variables", {})
+
+
+def _resolved_compute_size(target: str) -> str:
+    values = {
+        name: str(spec["default"])
+        for name, spec in _bundle_variables().items()
+        if "default" in spec
+    }
+    values.update({k: str(v) for k, v in _target_variables(target).items()})
+    return _resolve(_app_resource()["compute_size"], values)
+
+
+def test_app_compute_size_is_a_variable() -> None:
+    assert _app_resource().get("compute_size") == "${var.app_compute_size}"
+
+
+def test_prod_app_pins_large_compute() -> None:
+    assert _resolved_compute_size("prod") == "LARGE"
+
+
+def test_dev_app_uses_default_medium_compute() -> None:
+    assert "app_compute_size" not in _target_variables("dev")
+    assert _bundle_variables()["app_compute_size"]["default"] == "MEDIUM"
+    assert _resolved_compute_size("dev") == "MEDIUM"

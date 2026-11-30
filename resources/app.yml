@@ -4,8 +4,9 @@ resources:
       name: ${var.app_name}
       description: IoT Digital Twin
       source_code_path: ..
-      # The live prod app runs on LARGE; pin it so a deploy never resizes it.
-      compute_size: LARGE
+      # Per-target: prod pins LARGE (the live app's size) so a deploy never
+      # resizes it; dev uses the MEDIUM default to save cost.
+      compute_size: ${var.app_compute_size}
       config:
         command:
           - /bin/sh
