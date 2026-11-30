@@ -88,3 +88,59 @@ def test_deployment_doc_lists_exactly_the_required_variables() -> None:
     assert documented == required, (
         f"missing from docs: {required - documented}; stale in docs: {documented - required}"
     )
+
+
+def _bundle() -> dict[str, Any]:
+    return yaml.safe_load((ROOT / "databricks.yml").read_text(encoding="utf-8"))
+
+
+def _app_resource() -> dict[str, Any]:
+    data = yaml.safe_load((ROOT / "resources" / "app.yml").read_text(encoding="utf-8"))
+    return data["resources"]["apps"]["iot_twin"]
+
+
+def _target_app_permissions(target: str) -> list[dict[str, str]]:
+    """Permissions the CLI applies to the app for a target.
+
+    Mirrors the CLI merge order: the app's own list, then the target's
+    per-resource override (appended), then the target-level ``permissions``
+    (applied to every resource).
+    """
+    spec = _bundle()["targets"][target]
+    override = spec.get("resources", {}).get("apps", {}).get("iot_twin", {})
+    return [
+        *_app_resource().get("permissions", []),
+        *override.get("permissions", []),
+        *spec.get("permissions", []),
+    ]
+
+
+def _has(perms: list[dict[str, str]], level: str, key: str, value: str) -> bool:
+    return any(p.get("level") == level and p.get(key) == value for p in perms)
+
+
+def test_prod_app_keeps_viewer_group_can_use() -> None:
+    perms = _target_app_permissions("prod")
+    assert _has(perms, "CAN_USE", "group_name", "${var.app_users_group}")
+    assert _bundle_variables()["app_users_group"]["default"] == "account users"
+
+
+def test_prod_app_keeps_its_service_principal_can_use() -> None:
+    perms = _target_app_permissions("prod")
+    assert _has(perms, "CAN_USE", "service_principal_name", "${var.app_service_principal_id}")
+    assert "default" not in _bundle_variables()["app_service_principal_id"]
+
+
+def test_prod_app_grants_admin_group_and_deployer_can_manage() -> None:
+    perms = _target_app_permissions("prod")
+    assert _has(perms, "CAN_MANAGE", "group_name", "${var.admin_group}")
+    assert _has(perms, "CAN_MANAGE", "user_name", "${workspace.current_user.userName}")
+
+
+def test_dev_app_does_not_grant_a_service_principal() -> None:
+    perms = _target_app_permissions("dev")
+    assert not any("service_principal_name" in p for p in perms)
+
+
+def test_app_pins_compute_size() -> None:
+    assert _app_resource().get("compute_size") == "LARGE"
