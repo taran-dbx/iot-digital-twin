@@ -87,6 +87,7 @@ checked against `databricks.yml` by `tests/test_bundle_config.py`.
 
 | Variable | Env var / resource it feeds | Notes |
 | --- | --- | --- |
+| `app_compute_size` | App `compute_size` | Default `MEDIUM` (smallest size; used by `dev` to save cost). `prod` pins `LARGE`, the live app's size |
 | `app_name` | App name | Workspace-global, max 30 chars. Dev default is the fixed `iot-twin-dev`, so override it per developer (e.g. `iot-twin-dev-<initials>`, check `bundle validate --output json`); `prod` is fixed to `iot-digital-twin` |
 | `uc_catalog`, `uc_schema` | `UC_CATALOG`, `UC_SCHEMA` | |
 | `warehouse_id` | `sql-warehouse` resource (CAN_USE) → `DATABRICKS_SQL_WAREHOUSE_ID` via `value_from` | |
@@ -150,8 +151,9 @@ package (`iot_twin.core.paths`). The env var still overrides it.
 * `prod` (`mode: production`): explicit `root_path`, fixed app name
   `iot-digital-twin`, `CAN_MANAGE` for the deployer and `admin_group`, `CAN_USE`
   for `app_users_group` and the app's own service principal.
-* Both targets pin `compute_size: LARGE` (the live app's size), so a deploy never
-  resizes the app.
+* `compute_size` comes from `app_compute_size`: `prod` pins `LARGE` (the live
+  app's size), so a prod deploy never resizes it; `dev` uses the `MEDIUM`
+  default to save cost.
 
 ## Prod must bind, not create
 
